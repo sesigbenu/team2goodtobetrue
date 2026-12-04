@@ -1,112 +1,282 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Team Counter</title>
+  <title>Smart Study Space</title>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 560px; margin: 48px auto; padding: 0 16px; color: #1e1b2e; }
     h1 { color: #6644a8; margin-bottom: 4px; }
-    .count { font-size: 72px; font-weight: 700; margin: 24px 0 8px; }
-    button { font-size: 20px; padding: 12px 28px; border: 0; border-radius: 8px; background: #6644a8; color: #fff; cursor: pointer; }
+    h2 { color: #1e1b2e; margin-top: 32px; }
+    button { font-size: 16px; padding: 10px 20px; border: 0; border-radius: 8px; background: #6644a8; color: #fff; cursor: pointer; margin-top: 8px; }
     button:disabled { opacity: 0.5; cursor: default; }
+    button.cancel { background: #c4514c; }
+    label { display: block; margin: 8px 0 4px; font-size: 14px; }
+    input, select { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; font-family: inherit; }
     .error { color: #c4514c; }
     .small { color: #666; font-size: 14px; }
+    .room, .booking { padding: 12px; border: 1px solid #ddd; border-radius: 8px; margin: 8px 0; }
+    .room button, .booking button { margin-top: 4px; font-size: 14px; padding: 6px 14px; }
+    .countdown { font-size: 36px; font-weight: 700; color: #6644a8; }
+    .modal { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: none; align-items: center; justify-content: center; padding: 16px; }
+    .modal.show { display: flex; }
+    .modal-box { background: #fff; padding: 24px; border-radius: 10px; max-width: 360px; width: 100%; }
+    .status { font-weight: 600; text-transform: capitalize; }
+    .status.held { color: #d49b2a; }
+    .status.pending { color: #d49b2a; }
+    .status.confirmed { color: #4a8757; }
+    .status.failed { color: #c4514c; }
   </style>
 </head>
 <body>
-  <h1>Team Counter</h1>
-  <p class="small">Website version: <strong>1</strong></p>
+  <h1>Smart Study Space</h1>
+  <p class="small">Find and reserve study rooms across campus.</p>
 
-  <p class="count" id="count">…</p>
-  <button id="addButton" disabled>Add 1</button>
+  <h2>Find a room</h2>
+  <label for="date">Date</label>
+  <input type="date" id="date">
+
+  <label for="startTime">Start time</label>
+  <input type="time" id="startTime" value="14:00">
+
+  <label for="duration">How long</label>
+  <select id="duration">
+    <option value="30">30 minutes</option>
+    <option value="60" selected>1 hour</option>
+    <option value="90">1.5 hours</option>
+    <option value="120">2 hours</option>
+  </select>
+
+  <label for="building">Building</label>
+  <select id="building">
+    <option value="">Any</option>
+    <option value="ESJ">ESJ</option>
+    <option value="HBK">Hornbake</option>
+    <option value="MCK">McKeldin</option>
+    <option value="ITV">Iribe</option>
+  </select>
+
+  <label for="capacity">Min seats</label>
+  <select id="capacity">
+    <option value="1">1+</option>
+    <option value="4">4+</option>
+    <option value="6">6+</option>
+    <option value="10">10+</option>
+  </select>
+
+  <button id="searchBtn">Search</button>
+
   <p id="message" class="small"></p>
 
-  <h2>Our team</h2>
-  <!-- Each teammate adds their own name here, then commits and pushes. -->
-  <ul>
-    <li>Your name here</li>
-    <li>Yves Hyppolite</li>
-    <li>Nesra Muhammed</li>
-    <li>Sesi Gbenu</li>
+  <h2 id="resultsHead" style="display:none;">Rooms</h2>
+  <div id="results"></div>
 
-  </ul>
+  <h2>My reservations</h2>
+  <div id="reservations"><p class="small">Loading...</p></div>
 
-  <p class="small">API: <span id="apiShown">loading…</span> · API version: <span id="apiVersion">?</span></p>
+  <div class="modal" id="confirmModal">
+    <div class="modal-box">
+      <h2 style="margin-top:0;">Confirm reservation</h2>
+      <p class="small" id="confirmDetails"></p>
+      <p class="countdown" id="countdown">2:00</p>
+      <p class="small">Confirm before the timer runs out or the room goes back to everyone.</p>
+      <button id="confirmBtn">Confirm</button>
+      <button class="cancel" id="cancelBtn">Cancel</button>
+    </div>
+  </div>
+
+  <p class="small" style="margin-top:48px;">Built by Group 2 - Sesi Gbenu, Seungjun Kang, Yves Hyppolite, Nesra Muhammed</p>
 
   <script>
     let API_BASE = "";
+    let heldReservationId = null;
+    let timer = null;
+
+    const DEV_USER = "nesra-demo";
 
     const $ = (id) => document.getElementById(id);
 
-    function showError(text) {
+    function showMsg(text, isError) {
       $("message").textContent = text;
-      $("message").className = "error";
+      $("message").className = isError ? "error" : "small";
+      if (!isError) setTimeout(() => { $("message").textContent = ""; }, 4000);
     }
 
-    // Calls one function on the API and returns its JSON answer.
-    async function callApi(functionName, method) {
-      const url = API_BASE + "/" + functionName;
-      let response;
-      try {
-        response = await fetch(url, { method: method });
-      } catch (networkError) {
-        throw new Error("Could not reach the API at " + url +
-          ". Check the API_BASE setting on the Web App and CORS on the Function App.");
+    async function callApi(path, method, body) {
+      const url = API_BASE + "/" + path;
+      const headers = { "x-dev-user": DEV_USER };
+      const options = { method, headers };
+      if (body) {
+        headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(body);
       }
-      let data;
-      try {
-        data = await response.json();
-      } catch (notJson) {
-        throw new Error("Expected JSON from " + url + " but got something else (status " +
-          response.status + "). API_BASE must be your Function App's address ending in /api.");
-      }
-      if (!response.ok) {
-        throw new Error(data.error || ("The API answered with status " + response.status));
-      }
+      const response = await fetch(url, options);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Request failed (" + response.status + ")");
       return data;
     }
 
-    function show(data) {
-      $("count").textContent = data.count;
-      $("apiVersion").textContent = data.apiVersion;
+    function buildWindow() {
+      const date = $("date").value;
+      const time = $("startTime").value;
+      const minutes = parseInt($("duration").value);
+      if (!date || !time) return null;
+      const start = new Date(date + "T" + time + ":00");
+      const end = new Date(start.getTime() + minutes * 60 * 1000);
+      return { start: start.toISOString(), end: end.toISOString() };
     }
 
-    async function start() {
-      // 1. Ask our own web server where the API lives (the API_BASE app setting).
+    async function search() {
+      const win = buildWindow();
+      if (!win) { showMsg("Pick a date and time first.", true); return; }
+      const building = $("building").value;
+      const capacity = $("capacity").value;
+
+      const params = new URLSearchParams({ start: win.start, end: win.end, capacity });
+      if (building) params.set("building", building);
+
+      try {
+        const rooms = await callApi("rooms?" + params.toString(), "GET");
+        showRooms(rooms);
+      } catch (e) {
+        showMsg("Could not load rooms: " + e.message, true);
+      }
+    }
+
+    function showRooms(rooms) {
+      $("resultsHead").style.display = "block";
+      if (!rooms || rooms.length === 0) {
+        $("results").innerHTML = '<p class="small">No rooms match your filters.</p>';
+        return;
+      }
+      $("results").innerHTML = rooms.map(r => `
+        <div class="room">
+          <strong>${r.building} ${r.room_number}</strong>
+          <p class="small">${r.capacity} seats${r.room_type ? " - " + r.room_type : ""}</p>
+          <button onclick="startHold(${r.room_id}, '${r.building} ${r.room_number}')">Book</button>
+        </div>
+      `).join("");
+    }
+
+    async function startHold(roomId, roomName) {
+      const win = buildWindow();
+      if (!win) { showMsg("Pick a date and time first.", true); return; }
+
+      try {
+        const hold = await callApi("holds", "POST", { room_id: roomId, start: win.start, end: win.end });
+        heldReservationId = hold.reservation_id;
+        $("confirmDetails").textContent = roomName + " on " + $("date").value + " at " + $("startTime").value;
+        $("confirmModal").classList.add("show");
+        startCountdown(hold.hold_seconds || 120);
+      } catch (e) {
+        showMsg("Could not hold the room: " + e.message, true);
+      }
+    }
+
+    function startCountdown(seconds) {
+      let s = seconds;
+      updateCountdown(s);
+      timer = setInterval(() => {
+        s--;
+        if (s <= 0) { clearInterval(timer); timer = null; closeModal(); showMsg("Time ran out. The room is free again.", true); return; }
+        updateCountdown(s);
+      }, 1000);
+    }
+
+    function updateCountdown(s) {
+      const m = Math.floor(s / 60);
+      const sec = String(s % 60).padStart(2, "0");
+      $("countdown").textContent = m + ":" + sec;
+    }
+
+    async function closeModal() {
+      $("confirmModal").classList.remove("show");
+      if (timer) { clearInterval(timer); timer = null; }
+      if (heldReservationId) {
+        try { await callApi("reservations/" + heldReservationId + "/cancel", "POST"); } catch (e) {}
+      }
+      heldReservationId = null;
+    }
+
+    async function confirmBooking() {
+      if (!heldReservationId) return;
+      try {
+        await callApi("reservations/" + heldReservationId + "/confirm", "POST");
+        if (timer) { clearInterval(timer); timer = null; }
+        $("confirmModal").classList.remove("show");
+        heldReservationId = null;
+        showMsg("Reservation confirmed.");
+        loadMyReservations();
+      } catch (e) {
+        showMsg("Could not confirm: " + e.message, true);
+      }
+    }
+
+    async function cancelReservation(id) {
+      if (!confirm("Cancel this reservation?")) return;
+      try {
+        await callApi("reservations/" + id + "/cancel", "POST");
+        showMsg("Reservation canceled.");
+        loadMyReservations();
+      } catch (e) {
+        showMsg("Could not cancel: " + e.message, true);
+      }
+    }
+
+    async function loadMyReservations() {
+      try {
+        const list = await callApi("me/reservations", "GET");
+        if (!list || list.length === 0) {
+          $("reservations").innerHTML = '<p class="small">No reservations yet.</p>';
+          return;
+        }
+        $("reservations").innerHTML = list.map(r => `
+          <div class="booking">
+            <strong>${r.building} ${r.room_number}</strong>
+            <p class="small">${formatDate(r.start)} to ${formatTime(r.end)}</p>
+            <p class="small status ${r.status.toLowerCase()}">Status: ${r.status}</p>
+            <button class="cancel" onclick="cancelReservation('${r.reservation_id}')">Cancel</button>
+          </div>
+        `).join("");
+      } catch (e) {
+        $("reservations").innerHTML = '<p class="small error">Could not load reservations: ' + e.message + '</p>';
+      }
+    }
+
+    function formatDate(iso) {
+      const d = new Date(iso);
+      return d.toLocaleString();
+    }
+    function formatTime(iso) {
+      const d = new Date(iso);
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    async function init() {
+      const d = new Date();
+      $("date").value = d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+
       try {
         const config = await (await fetch("/config")).json();
         API_BASE = (config.apiBase || "").replace(/\/+$/, "");
-      } catch (e) {
-        API_BASE = "";
-      }
-      $("apiShown").textContent = API_BASE || "(not set)";
+      } catch(e) { API_BASE = ""; }
+
       if (!API_BASE) {
-        showError("API_BASE is not set. Add it to the Web App's app settings: your Function App's address ending in /api.");
-        return;
+        showMsg("API_BASE is not set. Add it in the Web App settings.", true);
       }
 
-      // 2. Read the current count.
-      try {
-        show(await callApi("getCount", "GET"));
-        $("addButton").disabled = false;
-      } catch (error) {
-        showError(error.message);
-      }
+      $("searchBtn").addEventListener("click", search);
+      $("confirmBtn").addEventListener("click", confirmBooking);
+      $("cancelBtn").addEventListener("click", closeModal);
+
+      loadMyReservations();
     }
 
-    $("addButton").addEventListener("click", async () => {
-      $("addButton").disabled = true;
-      try {
-        show(await callApi("addOne", "POST"));
-        $("message").textContent = "";
-      } catch (error) {
-        showError(error.message);
-      }
-      $("addButton").disabled = false;
-    });
+    window.startHold = startHold;
+    window.cancelReservation = cancelReservation;
 
-    start();
+    init();
   </script>
 </body>
 </html>
