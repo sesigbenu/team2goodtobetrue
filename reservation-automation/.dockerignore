@@ -1,0 +1,13 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.git/
+.github/
+.vscode/
+.DS_Store
+local.settings.json
+.env
+.env.*
+*.png
+*.log
