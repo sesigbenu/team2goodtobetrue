@@ -2,6 +2,7 @@ const { app } = require("@azure/functions");
 const { callAutomation } = require("../automation");
 const { syncRooms } = require("../roomSync");
 const { sql, getPool } = require("../sql");
+const { verifyProxyRequest } = require("../auth");
 
 function toEasternTime(value) {
     if (!value || !/(Z|[+-]\d{2}:\d{2})$/.test(value)) {
@@ -43,6 +44,28 @@ app.http("rooms", {
     authLevel: "function",
 
     handler: async (request, context) => {
+        try {
+            const verified = await verifyProxyRequest(request);
+
+            if (!verified) {
+                return {
+                    status: 401,
+                    jsonBody: {
+                        error: "Invalid or expired proxy authentication."
+                    }
+                };
+            }
+        } catch (error) {
+            context.error("Proxy authentication failed.");
+
+            return {
+                status: 500,
+                jsonBody: {
+                    error: "Unable to verify request."
+                }
+            };
+        }
+
         const start = request.query.get("start");
         const end = request.query.get("end");
         const capacity = Number(

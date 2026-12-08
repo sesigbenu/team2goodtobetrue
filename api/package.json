@@ -5,7 +5,8 @@
   "main": "src/functions/*.js",
   "private": true,
   "scripts": {
-    "start": "func start"
+    "start": "func start",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "@azure/cosmos": "^4.10.1",

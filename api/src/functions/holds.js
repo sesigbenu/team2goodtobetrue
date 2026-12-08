@@ -39,6 +39,7 @@ app.http("holds", {
             if (
                 !Number.isInteger(roomId) ||
                 roomId <= 0 ||
+                roomId > 2147483647 ||
                 typeof body?.start !== "string" ||
                 typeof body?.end !== "string" ||
                 !/(Z|[+-]\d{2}:\d{2})$/.test(body.start) ||
