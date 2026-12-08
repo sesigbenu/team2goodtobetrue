@@ -1,0 +1,68 @@
+bin/
+**/bin/
+!Modules/**
+obj
+csx
+.vs
+edge
+Publish
+
+*.user
+*.suo
+*.cscfg
+*.Cache
+project.lock.json
+
+/packages
+/TestResults
+
+/tools/NuGet.exe
+/App_Data
+/secrets
+/data
+.secrets
+appsettings.json
+local.settings.json
+
+node_modules
+dist
+
+# Local python packages
+.python_packages/
+
+# Python Environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Azurite artifacts
+__blobstorage__
+__queuestorage__
+__tablestorage__
+__azurite_db*__.json
+AzuriteConfig
+# Additional environment and credential files
+.env.*
+!.env.example
+
+# Playwright authentication and session data
+auth.json
+storage_state.json
+playwright/.auth/
+.auth/
+
+# Local development artifacts
+.DS_Store
+.vscode/
+*.log
+*.png
+function_app_local.py
