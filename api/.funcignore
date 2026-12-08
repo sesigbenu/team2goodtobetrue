@@ -1,5 +1,12 @@
 .git*
-.vscode
+.vscode/
 local.settings.json
 local.settings.example.json
-test
+.env
+.env.*
+node_modules/
+test/
+tests/
+coverage/
+*.log
+.DS_Store

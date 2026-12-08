@@ -9,5 +9,13 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "express-session": "^1.19.0",
+    "helmet": "^8.3.0",
+    "mssql": "^12.8.4",
+    "passport": "^0.7.0",
+    "passport-github2": "^0.1.12"
   }
 }
