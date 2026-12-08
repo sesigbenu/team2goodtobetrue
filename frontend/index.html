@@ -287,163 +287,431 @@
   let API_BASE = "";
   let heldReservationId = null;
   let timer = null;
-  const DEV_USER = "nesra-demo";
-  const $ = (id) => document.getElementById(id);
+  let busy = false;
+  let messageTimer = null;
 
-  function showMsg(text, isError) {
+  const DEV_USER = "nesra-demo";
+  const $ = id => document.getElementById(id);
+
+  function showMsg(text, isError = false) {
+    clearTimeout(messageTimer);
     $("message").textContent = text;
-    $("message").className = isError ? "message error" : "message small";
-    if (!isError) setTimeout(() => { $("message").textContent = ""; }, 4000);
+    $("message").className =
+      isError ? "message error" : "message small";
   }
 
   async function callApi(path, method, body) {
-    const url = API_BASE + "/" + path;
     const headers = { "x-dev-user": DEV_USER };
     const options = { method, headers };
-    if (body) { headers["Content-Type"] = "application/json"; options.body = JSON.stringify(body); }
-    const response = await fetch(url, options);
+
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(body);
+    }
+
+    const response = await fetch(
+      API_BASE + "/" + path, options
+    );
+
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || "Request failed (" + response.status + ")");
+
+    if (!response.ok || data.success === false) {
+      throw new Error(
+        data.error || data.message ||
+        "Request failed (" + response.status + ")"
+      );
+    }
+
     return data;
   }
 
+  function element(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
   function buildWindow() {
-    const date = $("date").value, time = $("startTime").value;
-    const minutes = parseInt($("duration").value);
-    if (!date || !time) return null;
+    const date = $("date").value;
+    const time = $("startTime").value;
+    const minutes = Number($("duration").value);
+
+    if (!date || !time || minutes <= 0) return null;
+
     const start = new Date(date + "T" + time + ":00");
-    const end = new Date(start.getTime() + minutes * 60 * 1000);
-    return { start: start.toISOString(), end: end.toISOString() };
+    const end = new Date(start.getTime() + minutes * 60000);
+
+    if (!Number.isFinite(start.getTime())) return null;
+    if (start.getTime() <= Date.now()) return null;
+
+    return {
+      start: start.toISOString(),
+      end: end.toISOString()
+    };
   }
 
   async function search() {
-    const win = buildWindow();
-    if (!win) { showMsg("Please pick a date and time.", true); return; }
-    const params = new URLSearchParams({ start: win.start, end: win.end, capacity: $("capacity").value });
-    const building = $("building").value;
-    if (building) params.set("building", building);
-    try {
-      const rooms = await callApi("rooms?" + params.toString(), "GET");
-      showRooms(rooms);
-    } catch (e) { showMsg("Could not load rooms: " + e.message, true); }
-  }
+    if (busy || heldReservationId) return;
 
-  function showRooms(rooms) {
-    $("resultsSection").style.display = "block";
-    if (!rooms || rooms.length === 0) {
-      $("results").innerHTML = '<div class="card"><p class="small" style="margin:0;">No rooms match your filters.</p></div>';
+    const win = buildWindow();
+
+    if (!win) {
+      showMsg("Please select a valid future date and time.", true);
       return;
     }
-    $("results").innerHTML = rooms.map(r => `
-      <div class="room">
-        <div class="room-info">
-          <strong>${r.building} ${r.room_number}</strong>
-          <p class="meta">${r.capacity} seats${r.room_type ? " - " + r.room_type : ""}</p>
-        </div>
-        <button onclick="startHold(${r.room_id}, '${r.building} ${r.room_number}')">Book</button>
-      </div>
-    `).join("");
-  }
 
-  async function startHold(roomId, roomName) {
-    const win = buildWindow();
-    if (!win) { showMsg("Please pick a date and time.", true); return; }
+    const params = new URLSearchParams({
+      start: win.start,
+      end: win.end,
+      capacity: $("capacity").value,
+      building: "MCK"
+    });
+
+    busy = true;
+    $("searchBtn").disabled = true;
+    $("searchBtn").textContent = "Searching...";
+    $("results").replaceChildren();
+
     try {
-      const hold = await callApi("holds", "POST", { room_id: roomId, start: win.start, end: win.end });
+      const rooms = await callApi(
+        "rooms?" + params.toString(), "GET"
+      );
+
+      showRooms(rooms, win);
+
+      showMsg(
+        rooms.length + " matching rooms found."
+      );
+
+    } catch (e) {
+      showMsg("Could not load rooms: " + e.message, true);
+
+    } finally {
+      busy = false;
+      $("searchBtn").disabled = false;
+      $("searchBtn").textContent = "Search Rooms";
+    }
+  }
+
+  function showRooms(rooms, win) {
+    $("resultsSection").style.display = "block";
+    $("results").replaceChildren();
+
+    if (!rooms.length) {
+      $("results").append(
+        element("p", "small", "No rooms match your filters.")
+      );
+      return;
+    }
+
+    for (const r of rooms) {
+      const room = element("div", "room");
+      const info = element("div", "room-info");
+      const name = r.building + " " + r.room_number;
+
+      info.append(
+        element("strong", "", name),
+        element(
+          "p", "meta",
+          r.capacity + " seats - " +
+          (r.room_type || "Study Room")
+        )
+      );
+
+      const button = element("button", "", "Book");
+
+      button.addEventListener("click", () => {
+        startHold(r.room_id, name, win);
+      });
+
+      room.append(info, button);
+      $("results").append(room);
+    }
+  }
+
+  async function startHold(roomId, roomName, win) {
+    if (busy || heldReservationId) return;
+
+    busy = true;
+
+    try {
+      const hold = await callApi("holds", "POST", {
+        room_id: roomId,
+        start: win.start,
+        end: win.end
+      });
+
       heldReservationId = hold.reservation_id;
-      $("confirmDetails").textContent = roomName + " on " + $("date").value + " at " + $("startTime").value;
+
+      $("confirmDetails").textContent =
+        roomName + " on " + formatDate(win.start) +
+        " — Demo hold only; not a library booking.";
+
       $("confirmModal").classList.add("show");
-      startCountdown(hold.hold_seconds || 120);
-    } catch (e) { showMsg("Could not hold the room: " + e.message, true); }
+
+      startCountdown(hold.hold_expires_at);
+
+    } catch (e) {
+      showMsg("Could not hold the room: " + e.message, true);
+
+    } finally {
+      busy = false;
+    }
   }
 
-  function startCountdown(seconds) {
-    let s = seconds;
-    updateCountdown(s);
-    timer = setInterval(() => {
-      s--;
-      if (s <= 0) { clearInterval(timer); timer = null; closeModal(); showMsg("Time ran out. The room was released.", true); return; }
-      updateCountdown(s);
-    }, 1000);
+  function stopCountdown() {
+    if (timer) clearInterval(timer);
+    timer = null;
   }
 
-  function updateCountdown(s) {
-    const m = Math.floor(s / 60);
-    const sec = String(s % 60).padStart(2, "0");
-    $("countdown").textContent = m + ":" + sec;
+  function startCountdown(expiresAt) {
+    stopCountdown();
+
+    const expires = new Date(expiresAt).getTime();
+
+    function tick() {
+      const seconds = Math.max(
+        0, Math.ceil((expires - Date.now()) / 1000)
+      );
+
+      updateCountdown(seconds);
+
+      if (seconds === 0) {
+        stopCountdown();
+        heldReservationId = null;
+        $("confirmModal").classList.remove("show");
+        loadMyReservations();
+        showMsg("Time ran out. Your local hold expired.", true);
+      }
+    }
+
+    timer = setInterval(tick, 250);
+    tick();
+  }
+
+  function updateCountdown(seconds) {
+    const m = Math.floor(seconds / 60);
+    const s = String(seconds % 60).padStart(2, "0");
+    $("countdown").textContent = m + ":" + s;
   }
 
   async function closeModal() {
-    $("confirmModal").classList.remove("show");
-    if (timer) { clearInterval(timer); timer = null; }
-    if (heldReservationId) {
-      try { await callApi("reservations/" + heldReservationId + "/cancel", "POST"); } catch (e) {}
-    }
+    if (busy) return;
+
+    const id = heldReservationId;
+
+    stopCountdown();
     heldReservationId = null;
+    $("confirmModal").classList.remove("show");
+
+    if (!id) return;
+
+    busy = true;
+
+    try {
+      await callApi("reservations/" + id + "/cancel", "POST");
+      showMsg("Local hold cancelled.");
+
+    } catch (e) {
+      showMsg("Could not cancel hold: " + e.message, true);
+
+    } finally {
+      busy = false;
+      await loadMyReservations();
+    }
   }
 
   async function confirmBooking() {
-    if (!heldReservationId) return;
+    if (busy || !heldReservationId) return;
+
+    const id = heldReservationId;
+
+    busy = true;
+    stopCountdown();
+
+    $("confirmBtn").disabled = true;
+    $("cancelBtn").disabled = true;
+    $("confirmBtn").textContent = "Processing...";
+    $("countdown").textContent = "Verifying";
+
+    $("confirmDetails").textContent =
+      "Checking room availability through Playwright. Please wait.";
+
     try {
-      await callApi("reservations/" + heldReservationId + "/confirm", "POST");
-      if (timer) { clearInterval(timer); timer = null; }
-      $("confirmModal").classList.remove("show");
+      const result = await callApi(
+        "reservations/" + id + "/confirm", "POST"
+      );
+
+      if (
+        result.status === "demo_ready" &&
+        result.reservation_submitted === false
+      ) {
+        showMsg(
+          "Demo successful: Room " + result.room_name +
+          " verified. No actual library booking submitted."
+        );
+      } else {
+        showMsg("Unexpected confirmation response.", true);
+      }
+
+    } catch (e) {
+      showMsg(
+        "Confirmation could not be verified: " + e.message,
+        true
+      );
+
+    } finally {
       heldReservationId = null;
-      showMsg("Reservation confirmed.");
-      loadMyReservations();
-    } catch (e) { showMsg("Could not confirm: " + e.message, true); }
+      $("confirmModal").classList.remove("show");
+      $("confirmBtn").disabled = false;
+      $("cancelBtn").disabled = false;
+      $("confirmBtn").textContent = "Confirm";
+      busy = false;
+
+      $("results").replaceChildren();
+      $("resultsSection").style.display = "none";
+
+      await loadMyReservations();
+    }
   }
 
   async function cancelReservation(id) {
-    if (!confirm("Cancel this reservation?")) return;
+    if (busy || heldReservationId) return;
+    if (!confirm("Cancel this local reservation record?")) return;
+
+    busy = true;
+
     try {
-      await callApi("reservations/" + id + "/cancel", "POST");
-      showMsg("Reservation canceled.");
-      loadMyReservations();
-    } catch (e) { showMsg("Could not cancel: " + e.message, true); }
+      await callApi(
+        "reservations/" + id + "/cancel", "POST"
+      );
+
+      showMsg("Local reservation cancelled.");
+
+    } catch (e) {
+      showMsg("Could not cancel: " + e.message, true);
+
+    } finally {
+      busy = false;
+      await loadMyReservations();
+    }
   }
 
   async function loadMyReservations() {
     try {
       const list = await callApi("me/reservations", "GET");
-      if (!list || list.length === 0) {
-        $("reservations").innerHTML = '<p class="small" style="margin:0;">No reservations yet.</p>';
+
+      $("reservations").replaceChildren();
+
+      if (!list.length) {
+        $("reservations").append(
+          element("p", "small", "No reservations yet.")
+        );
         return;
       }
-      $("reservations").innerHTML = list.map(r => `
-        <div class="booking">
-          <div class="booking-info">
-            <strong>${r.building} ${r.room_number}</strong>
-            <p class="meta">${formatDate(r.start)} to ${formatTime(r.end)}</p>
-            <span class="status ${r.status.toLowerCase()}">${r.status}</span>
-          </div>
-          <button class="cancel" onclick="cancelReservation('${r.reservation_id}')">Cancel</button>
-        </div>
-      `).join("");
+
+      for (const r of list) {
+        const booking = element("div", "booking");
+        const info = element("div", "booking-info");
+
+        const statusText = r.status === "demo_ready"
+          ? "DEMO VERIFIED — NOT BOOKED"
+          : r.status.toUpperCase();
+
+        info.append(
+          element(
+            "strong", "",
+            r.building + " " + r.room_number
+          ),
+          element(
+            "p", "meta",
+            formatDate(r.start) + " to " + formatTime(r.end)
+          ),
+          element(
+            "span", "status " + r.status, statusText
+          )
+        );
+
+        booking.append(info);
+
+        if (["held", "pending", "demo_ready"].includes(r.status)) {
+          const button = element("button", "cancel", "Cancel");
+
+          button.addEventListener("click", () => {
+            cancelReservation(r.reservation_id);
+          });
+
+          booking.append(button);
+        }
+
+        $("reservations").append(booking);
+      }
+
     } catch (e) {
-      $("reservations").innerHTML = '<p class="error" style="margin:0;">Could not load reservations: ' + e.message + '</p>';
+      $("reservations").replaceChildren(
+        element(
+          "p", "error",
+          "Could not load reservations: " + e.message
+        )
+      );
     }
   }
 
-  function formatDate(iso) { return new Date(iso).toLocaleString(); }
-  function formatTime(iso) { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+  function formatDate(iso) {
+    return new Date(iso).toLocaleString("en-US", {
+      timeZone: "America/New_York"
+    });
+  }
+
+  function formatTime(iso) {
+    return new Date(iso).toLocaleTimeString("en-US", {
+      timeZone: "America/New_York",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
 
   async function init() {
     const d = new Date();
-    $("date").value = d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+
+    $("date").value =
+      d.getFullYear() + "-" +
+      String(d.getMonth() + 1).padStart(2, "0") + "-" +
+      String(d.getDate()).padStart(2, "0");
+
+    $("building").replaceChildren(
+      new Option("McKeldin (MCK)", "MCK")
+    );
+
+    if (!$("capacity").querySelector('option[value="2"]')) {
+      $("capacity").add(
+        new Option("2+ people", "2"), 1
+      );
+    }
+
     try {
-      const config = await (await fetch("/config")).json();
+      const response = await fetch("/config");
+      const config = await response.json();
+
       API_BASE = (config.apiBase || "").replace(/\/+$/, "");
-    } catch(e) { API_BASE = ""; }
-    if (!API_BASE) showMsg("API_BASE is not set. Add it in the Web App settings.", true);
+
+    } catch (e) {
+      API_BASE = "";
+    }
+
+    if (!API_BASE) {
+      showMsg("API_BASE is not configured.", true);
+      return;
+    }
+
     $("searchBtn").addEventListener("click", search);
     $("confirmBtn").addEventListener("click", confirmBooking);
     $("cancelBtn").addEventListener("click", closeModal);
-    loadMyReservations();
+
+    await loadMyReservations();
   }
 
-  window.startHold = startHold;
-  window.cancelReservation = cancelReservation;
   init();
 </script>
 
