@@ -56,7 +56,7 @@ You don't need this for class. GitHub Actions builds and deploys for you.
 ## Our team
 
 <!-- Replace with your names, roles and links to your live site and API -->
-- Team members:
-- Azure host (owns the resource group):
-- Live website:
+- Team members: Seungjun Kang, Sesi Gbenu, Nesra Muhammed, Yves Hyppolite
+- Azure host (owns the resource group): Sesi Gbenu
+- Live website: https://studyspaceweb.azurewebsites.net/
 - API:
